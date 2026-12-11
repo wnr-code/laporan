@@ -1,58 +1,135 @@
-# WNR-CODE Laporan Relay
+# WNR Central Report Relay
 
-One Cloudflare Worker receives reports and routes them to registered repositories
-under `wnr-code`. Repository destinations are selected by the server-side app
-registry; report payloads cannot choose a repository.
+WNR Central Report Relay adalah satu pintu penerima laporan untuk aplikasi dan
+website WNR-CODE. Relay menentukan repository tujuan dari registry di server;
+aplikasi pengirim tidak bisa memilih repository sendiri.
 
-## Cloudflare setup
+## Fitur
 
-The Worker is named `laporan` and uses a D1 database named `laporan`, bound as
-`DB`. The database must contain `apps` and `reports` tables. Configure these
-Worker secrets:
+- Dashboard responsif untuk ponsel dan desktop.
+- Login admin melalui Cloudflare Access; API admin memverifikasi JWT Access
+  secara langsung dan menolak permintaan jika Access belum dikonfigurasi.
+- Pendaftaran aplikasi ke repository `wnr-code`, pengaktifan/nonaktifkan
+  aplikasi, dan rotasi `app_key`.
+- `app_key` acak ditampilkan satu kali; D1 hanya menyimpan hash SHA-256.
+- Ringkasan laporan, filter aplikasi/kategori, detail laporan, dan tautan GitHub
+  Issue.
+- Laporan disimpan di D1 selama 30 hari, lalu dibersihkan oleh jadwal harian.
+- Idempotency key menghindari pembuatan Issue ganda saat aplikasi mengulang
+  pengiriman.
 
-- `GITHUB_TOKEN`: Fine-grained token with Issues read/write access to the target
-  repositories and Metadata read-only.
-- `REGISTRY_ADMIN_TOKEN`: A separate, randomly generated secret used only to
-  register applications. Do not reuse the GitHub token.
+## Alamat layanan
 
-The admin secret is not included in this repository. Do not put either token in
-client-side code or commit them.
+- Dashboard: `https://laporan.appwnr.workers.dev/dashboard`
+- Pemeriksaan layanan: `GET /health`
+- API kirim laporan: `POST /api/v1/report`
+- API admin: `/api/v1/admin/*` (wajib melalui Cloudflare Access)
 
-## Register an application
+## Konfigurasi Cloudflare
 
-Send an authenticated request to `POST /api/v1/admin/apps`:
+Worker bernama `laporan` menggunakan D1 bernama `laporan` dengan binding `DB`.
+Tambahkan Worker secrets berikut:
 
-```json
-{
-  "app_id": "buku-tamu",
-  "name": "Buku Tamu Digital",
-  "repository": "buku-tamu"
-}
+| Secret | Isi |
+| --- | --- |
+| `GITHUB_TOKEN` | Fine-grained token untuk repository tujuan, dengan Issues read/write dan Metadata read-only. |
+| `ACCESS_AUD` | Audience tag dari Access application yang melindungi dashboard dan API admin. Jika dibuat dua aplikasi Access, pisahkan kedua audience dengan koma. |
+
+Tambahkan variable Worker:
+
+| Variable | Contoh |
+| --- | --- |
+| `ACCESS_TEAM_DOMAIN` | `https://topingku.cloudflareaccess.com` |
+
+`ACCESS_AUD` adalah nilai publik untuk validasi JWT, tetapi konfigurasi sebagai
+secret menjaga konsistensi pengaturan. Jangan mengirim `GITHUB_TOKEN`, OAuth
+client secret, atau `app_key` di chat maupun menyimpannya di browser.
+`REGISTRY_ADMIN_TOKEN` tidak lagi dipakai; setelah dashboard siap, hapus secret
+tersebut dari Worker.
+
+Konfigurasi deployment ada di `wrangler.toml`, termasuk binding D1 dan jadwal
+retensi harian. Untuk pertama kali, pasang Wrangler dengan
+`npm install --save-dev wrangler`; setelah secrets dan Cloudflare Access siap,
+deploy dari folder repository dengan `npx wrangler deploy`. Jalankan
+`npm test` untuk pengujian lokal.
+
+### Migrasi D1
+
+Tambahkan kolom monitoring berikut satu kali pada D1 Console jika belum ada.
+Worker yang sudah dimigrasikan tidak memerlukan perubahan skema lagi.
+
+```sql
+ALTER TABLE reports ADD COLUMN report_type TEXT;
+ALTER TABLE reports ADD COLUMN title TEXT;
+ALTER TABLE reports ADD COLUMN description TEXT;
+ALTER TABLE reports ADD COLUMN app_version TEXT;
+ALTER TABLE reports ADD COLUMN platform TEXT;
+ALTER TABLE reports ADD COLUMN metadata_json TEXT;
 ```
 
-Use `Authorization: Bearer <REGISTRY_ADMIN_TOKEN>` and
-`Content-Type: application/json`. The relay returns an `app_key` once. Save it
-in the application's **server-side** secret store. The relay stores only its
-SHA-256 hash. The destination is always `wnr-code/<repository>`.
+Jalankan setiap `ALTER TABLE` hanya sekali; D1 akan menolak kolom yang sudah
+ada. Laporan lama tetap tersimpan sebagai data idempotency, tetapi tidak punya
+judul atau deskripsi untuk ditampilkan.
 
-`GET /api/v1/admin/apps` lists registered app IDs and repository mappings; it
-does not return credentials.
+### Login GitHub melalui Cloudflare Access
 
-## Submit a report
+Saat dokumentasi ini ditulis, akun Cloudflare memiliki Google, Google Workspace,
+dan One-time PIN sebagai penyedia login; GitHub belum ditambahkan. Untuk
+mengaktifkan login GitHub:
 
-Send a server-to-server `POST /api/v1/report` with:
+1. Buat **GitHub OAuth App** di GitHub Developer settings.
+2. Set homepage URL ke `https://laporan.appwnr.workers.dev/dashboard`.
+3. Set callback URL ke `https://topingku.cloudflareaccess.com/cdn-cgi/access/callback`.
+4. Di Cloudflare Zero Trust → **Settings → Authentication → Login methods**,
+   tambahkan GitHub dengan Client ID dan Client Secret dari OAuth App. Masukkan
+   Client Secret langsung ke dashboard Cloudflare, bukan ke chat atau repository.
+5. Buat Cloudflare Access self-hosted application yang hanya melindungi
+   `laporan.appwnr.workers.dev/dashboard*` dan satu lagi untuk
+   `laporan.appwnr.workers.dev/api/v1/admin*`. Jangan melindungi
+   `/api/v1/report`, karena aplikasi harus tetap dapat mengirim laporan.
+6. Pada kedua aplikasi, buat kebijakan **Allow** yang hanya mengizinkan akun
+   GitHub admin Anda dan pilih GitHub sebagai satu-satunya identity provider.
+   Jangan menambahkan kebijakan Bypass atau Allow untuk semua orang.
+7. Salin **AUD (Application Audience)** masing-masing aplikasi ke
+   `ACCESS_AUD`, dipisahkan koma jika ada dua nilai, lalu simpan sebagai Worker
+   secret. Isi `ACCESS_TEAM_DOMAIN` dengan domain Access organisasi Cloudflare.
+
+Worker memeriksa signature RS256, issuer, audience, masa berlaku, dan waktu
+mulai JWT pada setiap panggilan API admin. Membuka halaman dashboard saja tidak
+memberi akses ke data; API akan menolak akses sampai variabel Access dan
+kebijakan aplikasi di atas terpasang.
+
+## Mendaftarkan aplikasi
+
+1. Masuk ke dashboard melalui Cloudflare Access.
+2. Buka **Aplikasi → Daftarkan aplikasi**.
+3. Isi ID unik huruf kecil (misalnya `toko-online`), nama tampilan, dan nama
+   repository GitHub. Repository harus sudah ada, Issues aktif, dan token
+   GitHub relay harus memiliki akses Issues.
+4. Simpan `app_key` yang muncul. Kunci hanya ditampilkan sekali.
+5. Simpan `app_key` di secret backend aplikasi, misalnya Cloudflare Worker
+   `APP_KEY`. Jangan menaruhnya di JavaScript browser atau aplikasi mobile.
+
+Untuk mengganti kunci, pilih **Buat app_key**. Kunci lama langsung tidak berlaku;
+perbarui secret backend aplikasi sesegera mungkin. Menonaktifkan aplikasi juga
+langsung menghentikan pengiriman laporan dari app tersebut.
+
+## Mengirim laporan
+
+Kirim permintaan dari backend aplikasi ke:
 
 ```http
+POST https://laporan.appwnr.workers.dev/api/v1/report
 Content-Type: application/json
-X-App-ID: buku-tamu
+X-App-ID: toko-online
 X-App-Key: <app_key>
-Idempotency-Key: <unique-id-for-this-report>
+Idempotency-Key: <id-unik-untuk-laporan-ini>
 ```
 
 ```json
 {
   "type": "bug",
-  "title": "Gagal menyimpan data tamu",
+  "title": "Gagal menyimpan data",
   "description": "Data tidak tersimpan setelah tombol diklik.",
   "app_version": "1.2.0",
   "platform": "web",
@@ -60,16 +137,49 @@ Idempotency-Key: <unique-id-for-this-report>
 }
 ```
 
-Supported `type` values: `bug`, `error`, `crash`, `feature_request`, `security`,
-`performance`, and `other`. Reports are size-limited and create an Issue in the
-registered repository. Reuse the same idempotency key when retrying the same
-report. D1 reserves each idempotency key with a unique constraint, preventing
-simultaneous duplicate submissions. Records expire after 30 days.
+Jenis laporan yang didukung: `bug`, `error`, `crash`, `feature_request`,
+`security`, `performance`, dan `other`. Gunakan kembali `Idempotency-Key` yang
+sama saat mengulang pengiriman laporan yang sama. Jangan sertakan password,
+token, data pribadi, atau isi database pengguna di laporan.
 
-The API is intended for server-to-server use. Do not embed `app_key` in a
-browser bundle or mobile application; those credentials can be extracted. Route
-browser/mobile submissions through an authenticated application backend.
+### Contoh backend Cloudflare Worker
 
-`GET /health` returns a basic health response. The relay does not yet configure
-GitHub Issue Types or custom Issue Fields; report type and app metadata are
-included in the Issue title/body.
+```js
+const response = await fetch("https://laporan.appwnr.workers.dev/api/v1/report", {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    "x-app-id": "toko-online",
+    "x-app-key": env.LAPORAN_APP_KEY,
+    "idempotency-key": crypto.randomUUID()
+  },
+  body: JSON.stringify({
+    type: "bug",
+    title: "Gagal menyimpan data",
+    description: "Data tidak tersimpan setelah tombol diklik.",
+    app_version: "1.2.0",
+    platform: "web",
+    metadata: {}
+  })
+});
+```
+
+## Pengelolaan dan retensi data
+
+Dashboard menampilkan laporan terbaru, aplikasi asal, kategori, waktu, status
+pengiriman, serta Issue tujuan. Deskripsi dan metadata laporan disimpan di D1
+agar bisa dipantau; semua itu akan dihapus setelah 30 hari oleh jadwal harian.
+Issue yang dibuat di GitHub tetap mengikuti kebijakan retensi repository.
+
+Endpoint admin yang tersedia:
+
+- `GET /api/v1/admin/session`
+- `GET /api/v1/admin/overview`
+- `GET /api/v1/admin/apps`
+- `POST /api/v1/admin/apps`
+- `PATCH /api/v1/admin/apps/{app_id}`
+- `POST /api/v1/admin/apps/{app_id}/key`
+- `GET /api/v1/admin/reports?page=1&app_id=...&type=bug`
+
+Semua endpoint admin memerlukan JWT Cloudflare Access yang valid. Endpoint
+pengiriman laporan memakai `X-App-ID` dan `X-App-Key` dari aplikasi terdaftar.
