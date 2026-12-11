@@ -1,0 +1,15 @@
+name = "laporan"
+main = "worker.js"
+compatibility_date = "2026-12-11"
+workers_dev = true
+
+[vars]
+ACCESS_TEAM_DOMAIN = "https://topingku.cloudflareaccess.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "laporan"
+database_id = "0dfcdd49-108c-4606-aca7-e949b0309bd8"
+
+[triggers]
+crons = ["0 4 * * *"]
