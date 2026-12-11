@@ -53,6 +53,23 @@ retensi harian. Untuk pertama kali, pasang Wrangler dengan
 deploy dari folder repository dengan `npx wrangler deploy`. Jalankan
 `npm test` untuk pengujian lokal.
 
+### Deploy otomatis melalui GitHub Actions
+
+Workflow `.github/workflows/deploy.yml` menjalankan pengujian pada pull request
+ke `main`, lalu mendeploy Worker setiap ada push ke `main` (termasuk setelah
+pull request di-merge). Sebelum deploy pertama, tambahkan secrets berikut di
+GitHub → **Settings → Secrets and variables → Actions → New repository secret**:
+
+- `CLOUDFLARE_API_TOKEN`: token Cloudflare dengan izin yang diperlukan untuk
+  deploy Worker `laporan` dan membaca binding D1.
+- `CLOUDFLARE_ACCOUNT_ID`: ID akun Cloudflare yang memiliki Worker dan database
+  D1 tersebut.
+
+Jangan menaruh nilai secret di file repository atau chat. Workflow juga bisa
+dijalankan manual dari tab **Actions**, tetapi job deploy hanya berjalan untuk
+branch `main`. Tanpa kedua secrets itu, pengujian PR tetap berjalan namun deploy
+akan gagal.
+
 ### Migrasi D1
 
 Tambahkan kolom monitoring berikut satu kali pada D1 Console jika belum ada.
