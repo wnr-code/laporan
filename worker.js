@@ -22,43 +22,51 @@ const REPORT_TYPES = new Set([
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
+    try {
+      const url = new URL(request.url);
 
-    if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true, service: "laporan-relay" });
-    }
+      if (request.method === "GET" && url.pathname === "/health") {
+        return json({ ok: true, service: "laporan-relay" });
+      }
 
-    if (url.pathname === "/" && request.method === "GET") {
-      return Response.redirect(`${url.origin}/dashboard`, 302);
-    }
-
-    if (url.pathname === "/dashboard" && request.method === "GET") {
-      const identity = await authorizeAdmin(request, env);
-      if (!identity.ok) return identity.response;
-      return new Response(dashboardHtml, {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
-          "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-        }
-      });
-    }
-
-    if (url.pathname.startsWith("/api/v1/admin/")) {
-      return handleAdminApi(request, env, url);
-    }
-
-    if (url.pathname === REPORT_PATH) {
-      if (request.method !== "POST") {
-        return json({ ok: false, error: "Method not allowed" }, 405, {
-          allow: "POST"
+      if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/dashboard*")) {
+        return new Response(null, {
+          status: 302,
+          headers: { ...securityHeaders(), location: `${url.origin}/dashboard` }
         });
       }
-      return handleReport(request, env);
-    }
 
-    return json({ ok: false, error: "Not found" }, 404);
+      if (url.pathname === "/dashboard" && request.method === "GET") {
+        const identity = await authorizeAdmin(request, env);
+        if (!identity.ok) return identity.response;
+        return new Response(dashboardHtml, {
+          headers: {
+            ...securityHeaders(),
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+          }
+        });
+      }
+
+      if (url.pathname.startsWith("/api/v1/admin/")) {
+        return await handleAdminApi(request, env, url);
+      }
+
+      if (url.pathname === REPORT_PATH) {
+        if (request.method !== "POST") {
+          return json({ ok: false, error: "Method not allowed" }, 405, {
+            allow: "POST"
+          });
+        }
+        return await handleReport(request, env);
+      }
+
+      return json({ ok: false, error: "Not found" }, 404);
+    } catch (error) {
+      console.error("Request failed");
+      return json({ ok: false, error: "Terjadi kesalahan pada layanan. Coba lagi nanti." }, 500);
+    }
   },
 
   async scheduled(_event, env) {
@@ -162,13 +170,19 @@ async function verifyAccessToken(token, issuer, audiences) {
   } catch {
     return null;
   }
-  if (header.alg !== "RS256" || typeof header.kid !== "string") return null;
+  if (
+    !header || typeof header !== "object" || Array.isArray(header) ||
+    !claims || typeof claims !== "object" || Array.isArray(claims) ||
+    header.alg !== "RS256" || typeof header.kid !== "string" ||
+    header.kid.length < 1 || header.kid.length > 256
+  ) return null;
   if (claims.iss !== issuer) return null;
   const tokenAudiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!tokenAudiences.every((audience) => typeof audience === "string")) return null;
   if (!audiences.some((audience) => tokenAudiences.includes(audience))) return null;
   const now = Math.floor(Date.now() / 1000);
-  if (typeof claims.exp !== "number" || claims.exp <= now) return null;
-  if (typeof claims.nbf === "number" && claims.nbf > now + 60) return null;
+  if (!Number.isFinite(claims.exp) || claims.exp <= now) return null;
+  if (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > now + 60)) return null;
 
   try {
     let keys = await getAccessJwks(issuer, false);
@@ -256,7 +270,7 @@ async function handleOverview(env) {
       "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'complete' THEN 1 ELSE 0 END) AS delivered, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS last_7_days FROM reports"
     ).bind(since).first(),
     env.DB.prepare(
-      "SELECT r.app_id, a.name AS app_name, a.repository, r.title, r.report_type, r.status, r.issue_url, r.created_at FROM reports r JOIN apps a ON a.app_id = r.app_id ORDER BY r.created_at DESC LIMIT 6"
+      "SELECT r.app_id, a.name AS app_name, a.repository, r.title, r.report_type, r.status, r.issue_url, r.created_at FROM reports r LEFT JOIN apps a ON a.app_id = r.app_id ORDER BY r.created_at DESC LIMIT 6"
     ).all()
   ]);
   return json({
@@ -276,9 +290,12 @@ async function handleOverview(env) {
 async function createApp(request, env) {
   const body = await readJson(request);
   if (!body.ok) return body.response;
-  const appId = String(body.value.app_id || "").trim();
-  const name = String(body.value.name || "").trim();
-  const repository = String(body.value.repository || "").trim();
+  if (["app_id", "name", "repository"].some((field) => typeof body.value[field] !== "string")) {
+    return json({ ok: false, error: "app_id, name, and repository must be strings" }, 400);
+  }
+  const appId = body.value.app_id.trim();
+  const name = body.value.name.trim();
+  const repository = body.value.repository.trim();
   const invalid = validateApp(appId, name, repository);
   if (invalid) return json({ ok: false, error: invalid }, 400);
   const repoError = await verifyRepository(env, repository);
@@ -308,8 +325,14 @@ async function updateApp(request, env, appId) {
   const current = await env.DB.prepare("SELECT * FROM apps WHERE app_id = ?").bind(appId).first();
   if (!current) return json({ ok: false, error: "Aplikasi tidak ditemukan" }, 404);
 
-  const name = String(body.value.name ?? current.name).trim();
-  const repository = String(body.value.repository ?? current.repository).trim();
+  if (body.value.name !== undefined && typeof body.value.name !== "string") {
+    return json({ ok: false, error: "name harus berupa string" }, 400);
+  }
+  if (body.value.repository !== undefined && typeof body.value.repository !== "string") {
+    return json({ ok: false, error: "repository harus berupa string" }, 400);
+  }
+  const name = (body.value.name ?? current.name).trim();
+  const repository = (body.value.repository ?? current.repository).trim();
   const enabled = body.value.enabled === undefined ? current.enabled === 1 : body.value.enabled;
   const invalid = validateApp(appId, name, repository);
   if (invalid) return json({ ok: false, error: invalid }, 400);
@@ -408,7 +431,7 @@ async function listReports(env, url) {
   const [count, rows] = await Promise.all([
     env.DB.prepare(`SELECT COUNT(*) AS total FROM reports r ${where}`).bind(...values).first(),
     env.DB.prepare(
-      `SELECT r.app_id, a.name AS app_name, a.repository, r.report_type, r.title, r.description, r.app_version, r.platform, r.metadata_json, r.status, r.issue_number, r.issue_url, r.created_at FROM reports r JOIN apps a ON a.app_id = r.app_id ${where} ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
+      `SELECT r.app_id, a.name AS app_name, a.repository, r.report_type, r.title, r.description, r.app_version, r.platform, r.metadata_json, r.status, r.issue_number, r.issue_url, r.created_at FROM reports r LEFT JOIN apps a ON a.app_id = r.app_id ${where} ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
     ).bind(...values, limit, (page - 1) * limit).all()
   ]);
   return json({
@@ -423,8 +446,8 @@ async function listReports(env, url) {
 function formatReport(report) {
   return {
     app_id: report.app_id,
-    app_name: report.app_name,
-    repository: `${OWNER}/${report.repository}`,
+    app_name: report.app_name || report.app_id || "Aplikasi tidak diketahui",
+    repository: report.repository ? `${OWNER}/${report.repository}` : "Repository tidak tersedia",
     type: report.report_type || "",
     title: report.title || "(laporan lama)",
     description: report.description || "",
@@ -492,13 +515,19 @@ async function handleReport(request, env) {
     );
   }
 
-  const type = String(report.type || "bug").trim().toLowerCase();
+  if (report.type !== undefined && typeof report.type !== "string") {
+    return json({ ok: false, error: "type must be a string" }, 400);
+  }
+  const type = (report.type || "bug").trim().toLowerCase();
   if (!REPORT_TYPES.has(type)) {
     return json({ ok: false, error: "Unsupported report type" }, 400);
   }
 
-  const title = String(report.title || "").trim().replace(/\s+/g, " ");
-  const description = String(report.description || "").trim();
+  if (typeof report.title !== "string" || typeof report.description !== "string") {
+    return json({ ok: false, error: "title and description must be strings" }, 400);
+  }
+  const title = report.title.trim().replace(/\s+/g, " ");
+  const description = report.description.trim();
   if (!title || title.length > 200) {
     return json({ ok: false, error: "title must be 1-200 characters" }, 400);
   }
@@ -509,7 +538,18 @@ async function handleReport(request, env) {
     );
   }
 
+  for (const field of ["app_version", "platform"]) {
+    if (report[field] !== undefined && report[field] !== null && typeof report[field] !== "string") {
+      return json({ ok: false, error: `${field} must be a string` }, 400);
+    }
+    if (typeof report[field] === "string" && report[field].length > 200) {
+      return json({ ok: false, error: `${field} must be at most 200 characters` }, 400);
+    }
+  }
   const metadata = report.metadata ?? {};
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return json({ ok: false, error: "metadata must be a JSON object" }, 400);
+  }
   let metadataJson;
   try {
     metadataJson = JSON.stringify(metadata);
@@ -688,7 +728,8 @@ async function releaseReport(db, appId, keyHash) {
 }
 
 async function readJson(request) {
-  if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
     return {
       ok: false,
       response: json({ ok: false, error: "Content-Type must be application/json" }, 415)
@@ -771,10 +812,20 @@ async function constantTimeEqual(left, right) {
   return difference === 0;
 }
 
+function securityHeaders() {
+  return {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), microphone=(), geolocation=()"
+  };
+}
+
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
+      ...securityHeaders(),
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
       ...extraHeaders

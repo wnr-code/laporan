@@ -83,10 +83,13 @@ mengaktifkan login GitHub:
 4. Di Cloudflare Zero Trust → **Settings → Authentication → Login methods**,
    tambahkan GitHub dengan Client ID dan Client Secret dari OAuth App. Masukkan
    Client Secret langsung ke dashboard Cloudflare, bukan ke chat atau repository.
-5. Buat Cloudflare Access self-hosted application yang hanya melindungi
-   `laporan.appwnr.workers.dev/dashboard*` dan satu lagi untuk
-   `laporan.appwnr.workers.dev/api/v1/admin*`. Jangan melindungi
-   `/api/v1/report`, karena aplikasi harus tetap dapat mengirim laporan.
+5. Buat Cloudflare Access self-hosted application yang melindungi path
+   `/dashboard*` dan satu lagi untuk `/api/v1/admin*` pada hostname
+   `laporan.appwnr.workers.dev`. Pola `*` hanya untuk cakupan aplikasi Access;
+   jangan masukkan tanda bintang ke URL redirect/login. URL dashboard yang
+   benar selalu `https://laporan.appwnr.workers.dev/dashboard` (tanpa `*`).
+   Jangan melindungi `/api/v1/report`, karena aplikasi harus tetap dapat
+   mengirim laporan.
 6. Pada kedua aplikasi, buat kebijakan **Allow** yang hanya mengizinkan akun
    GitHub admin Anda dan pilih GitHub sebagai satu-satunya identity provider.
    Jangan menambahkan kebijakan Bypass atau Allow untuk semua orang.

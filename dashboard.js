@@ -12,6 +12,8 @@ export const dashboardHtml = `<!doctype html>
     @media(max-width:980px){.shell{grid-template-columns:210px minmax(0,1fr)}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
     @media(max-width:680px){.shell{display:block;padding-bottom:72px}aside{position:fixed;z-index:4;bottom:0;left:0;right:0;height:65px;padding:6px 10px;display:block;border-top:1px solid #283247}.brand,.aside-bottom{display:none}.nav{height:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:5px}.nav button{height:52px;justify-content:center;flex-direction:column;gap:1px;padding:4px;font-size:10px;border-radius:9px}.nav .ico{font-size:17px}.main{padding:17px 15px 26px}.topbar{margin-bottom:20px;align-items:flex-start}.topbar h1{font-size:22px}.eyebrow{font-size:10px}.top-actions{gap:7px}.identity{display:none}.logout{padding:7px 9px;font-size:11px}.grid{gap:10px}.stat{padding:14px}.stat-value{font-size:25px}.stat-label{font-size:11px}.stat-foot{font-size:10px}.section-head{margin:22px 0 11px}.section-head h2{font-size:15px}.section-head p{font-size:11px}.btn{padding:9px 11px;font-size:12px}.app-card{padding:13px;align-items:flex-start}.app-symbol{height:38px;width:38px}.app-name{font-size:13px}.app-repo{font-size:11px;overflow-wrap:anywhere}.app-actions{gap:5px}.app-actions .btn{font-size:10px;padding:7px}.toolbar{width:100%}.control{min-width:0;flex:1;font-size:12px}.filters{align-items:flex-start}.table{min-width:570px}.table th,.table td{padding:11px 12px}.table td{font-size:12px}.top-actions .logout{white-space:nowrap}}
     @media(prefers-reduced-motion:no-preference){button,.logout{transition:background .15s ease,border-color .15s ease,transform .15s ease}.btn:active{transform:translateY(1px)}}
+    :focus-visible{outline:3px solid #8b96ff;outline-offset:2px}.nav button:focus-visible{outline-color:#b7beff}.modal-backdrop{overflow-y:auto}.modal{max-height:min(90vh,760px);overflow-y:auto}.table tbody tr:hover{background:#fafbff}.report-title[role=button]{cursor:pointer}.report-title[role=button]:focus-visible{border-radius:4px}.control:focus-visible,.form input:focus-visible{outline:3px solid #465cf533;outline-offset:1px}.btn:disabled{cursor:not-allowed;opacity:.5;box-shadow:none}.loading-row{color:var(--muted)}.metadata-wrap{margin-top:15px}.metadata-wrap h3{margin:0 0 7px;font-size:13px}.metadata-wrap pre{margin:0}
+    @media(max-width:680px){.app-card{display:grid;grid-template-columns:38px minmax(0,1fr);gap:10px}.app-actions{grid-column:1/-1;justify-content:flex-start;padding-top:10px;border-top:1px solid var(--line)}.app-actions .badge{margin-right:auto}.filters .toolbar{display:grid;grid-template-columns:1fr;width:100%}.filters .control{width:100%}.pager{gap:10px;flex-wrap:wrap}.modal{padding:19px}.modal-actions{flex-wrap:wrap}.modal-actions>*{flex:1;text-align:center;justify-content:center}.report-title{max-width:220px}}
   </style>
 </head>
 <body>
@@ -42,17 +44,17 @@ export const dashboardHtml = `<!doctype html>
       </section>
       <section id="page-reports" class="page">
         <div class="section-head"><div><h2>Semua laporan</h2><p>Laporan yang masuk ke relay dan Issue GitHub</p></div></div>
-        <div class="filters"><div class="toolbar"><select id="filter-app" class="control"><option value="">Semua aplikasi</option></select><select id="filter-type" class="control"><option value="">Semua kategori</option><option value="bug">Bug</option><option value="error">Error</option><option value="crash">Crash</option><option value="feature_request">Permintaan fitur</option><option value="security">Keamanan</option><option value="performance">Performa</option><option value="other">Lainnya</option></select></div><button id="refresh-reports" class="btn secondary small">Muat ulang</button></div>
+        <div class="filters"><div class="toolbar"><select id="filter-app" class="control"><option value="">Semua aplikasi</option></select><select id="filter-type" class="control" aria-label="Filter kategori"><option value="">Semua kategori</option><option value="bug">Bug</option><option value="error">Error</option><option value="crash">Crash</option><option value="feature_request">Permintaan fitur</option><option value="security">Keamanan</option><option value="performance">Performa</option><option value="other">Lainnya</option></select><select id="filter-status" class="control" aria-label="Filter status"><option value="">Semua status</option><option value="complete">Terkirim</option><option value="pending">Diproses</option></select></div><button id="refresh-reports" class="btn secondary small">Muat ulang</button></div>
         <div class="card table-wrap"><table class="table"><thead><tr><th>Judul laporan</th><th>Aplikasi</th><th>Kategori</th><th>Versi / platform</th><th>Status</th><th>Waktu</th></tr></thead><tbody id="report-rows"></tbody></table><div class="pager"><span id="report-count"></span><div class="pager-controls"><button id="prev-page" class="btn secondary small">Sebelumnya</button><button id="next-page" class="btn secondary small">Berikutnya</button></div></div></div>
       </section>
     </main>
   </div>
   <div id="app-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="app-modal-title"><div class="modal"><h2 id="app-modal-title">Daftarkan aplikasi</h2><p>Repository tujuan selalu berada di organisasi wnr-code.</p><form id="app-form" class="form"><label>ID aplikasi<input name="app_id" required minlength="2" maxlength="64" pattern="[a-z0-9][a-z0-9_-]+" placeholder="contoh: toko-online"></label><label>Nama aplikasi<input name="name" required maxlength="120" placeholder="Nama yang tampil di dashboard"></label><label>Nama repository<input name="repository" required maxlength="100" pattern="[A-Za-z0-9._-]+" placeholder="contoh: toko-online"></label><div class="modal-actions"><button type="button" class="btn secondary" data-close="app-modal">Batal</button><button id="app-submit" class="btn" type="submit">Daftarkan</button></div></form></div></div>
   <div id="key-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="key-title"><div class="modal"><h2 id="key-title">Kunci aplikasi baru</h2><p>Simpan kunci ini sekarang. Kunci tidak akan ditampilkan lagi.</p><div id="key-value" class="key-display"></div><div class="warning">Mengganti kunci akan langsung menonaktifkan kunci sebelumnya. Perbarui secret di aplikasi sebelum mengirim laporan berikutnya.</div><div class="modal-actions"><button id="copy-key" class="btn secondary">Salin kunci</button><button class="btn" data-close="key-modal">Selesai</button></div></div></div>
-  <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title"><div class="modal"><h2 id="detail-title"></h2><div id="detail-meta" class="detail-meta"></div><div id="detail-description" class="report-detail"></div><div class="modal-actions"><button class="btn secondary" data-close="detail-modal">Tutup</button><a id="detail-issue" class="btn" href="#" target="_blank" rel="noopener noreferrer">Buka GitHub Issue</a></div></div></div>
+  <div id="detail-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title"><div class="modal"><h2 id="detail-title"></h2><div id="detail-meta" class="detail-meta"></div><div id="detail-description" class="report-detail"></div><div id="detail-metadata-wrap" class="metadata-wrap"><h3>Metadata</h3><pre id="detail-metadata" class="report-detail"></pre></div><div class="modal-actions"><button class="btn secondary" data-close="detail-modal">Tutup</button><a id="detail-issue" class="btn" href="#" target="_blank" rel="noopener noreferrer">Buka GitHub Issue</a></div></div></div>
   <script>
     const $ = (selector) => document.querySelector(selector);
-    const state = { apps: [], page: 1, total: 0, editingApp: "" };
+    const state = { apps: [], page: 1, total: 0, editingApp: "", reportsRequest: 0, modalReturnFocus: null };
     const pageNames = { overview: "Ringkasan", apps: "Aplikasi", reports: "Laporan" };
     const typeNames = { bug: "Bug", error: "Error", crash: "Crash", feature_request: "Permintaan fitur", security: "Keamanan", performance: "Performa", other: "Lainnya" };
     function showError(message) { const box = $("#error"); box.textContent = message; box.classList.add("show"); }
@@ -65,11 +67,19 @@ export const dashboardHtml = `<!doctype html>
     }
     function text(tag, value, className) { const node = document.createElement(tag); node.textContent = value || ""; if (className) node.className = className; return node; }
     function date(value) { if (!value) return "—"; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }); }
+    function safeIssueUrl(value) {
+      try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "github.com" ? url.href : ""; }
+      catch { return ""; }
+    }
     function badge(status) { const node = text("span", "", \`badge \${status === "complete" ? "ok" : "wait"}\`); node.append(text("i", "", "status-dot")); node.append(document.createTextNode(status === "complete" ? "Terkirim" : "Diproses")); return node; }
     function emptyRow(tbody, columns, message) { const row = document.createElement("tr"); const cell = text("td", message); cell.colSpan = columns; cell.className = "empty"; row.append(cell); tbody.replaceChildren(row); }
     function go(page) {
       document.querySelectorAll(".page").forEach((item) => item.classList.toggle("active", item.id === \`page-\${page}\`));
-      document.querySelectorAll(".nav button").forEach((item) => item.classList.toggle("active", item.dataset.page === page));
+      document.querySelectorAll(".nav button").forEach((item) => {
+        const active = item.dataset.page === page;
+        item.classList.toggle("active", active);
+        if (active) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
+      });
       $("#page-title").textContent = pageNames[page];
       clearError();
       if (page === "overview") loadOverview();
@@ -78,17 +88,56 @@ export const dashboardHtml = `<!doctype html>
     }
     document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => go(button.dataset.page)));
     document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => go(button.dataset.go)));
-    function openModal(id) { $(\`#\${id}\`).classList.add("open"); }
-    function closeModal(id) { $(\`#\${id}\`).classList.remove("open"); }
+    function openModal(id) {
+      state.modalReturnFocus = document.activeElement;
+      const modal = $(\`#\${id}\`);
+      modal.classList.add("open");
+      modal.querySelector("input,button,a,[tabindex='0']")?.focus();
+    }
+    function closeModal(id) {
+      $(\`#\${id}\`).classList.remove("open");
+      if (state.modalReturnFocus?.isConnected) state.modalReturnFocus.focus();
+      state.modalReturnFocus = null;
+    }
     document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => closeModal(button.dataset.close)));
-    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => backdrop.addEventListener("click", (event) => { if (event.target === backdrop) backdrop.classList.remove("open"); }));
+    document.querySelectorAll(".modal-backdrop").forEach((backdrop) => backdrop.addEventListener("click", (event) => { if (event.target === backdrop) closeModal(backdrop.id); }));
+    document.addEventListener("keydown", (event) => {
+      const opened = document.querySelector(".modal-backdrop.open");
+      if (!opened) return;
+      if (event.key === "Escape") { closeModal(opened.id); return; }
+      if (event.key === "Tab") {
+        const focusable = [...opened.querySelectorAll("button:not([disabled]),a[href],input:not([disabled]),[tabindex='0']")];
+        if (!focusable.length) { event.preventDefault(); return; }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    });
     function addTableReport(tbody, report, overview = false) {
       const row = document.createElement("tr");
       const titleCell = document.createElement("td");
       const title = text("div", report.title, "primary-cell report-title");
       const repo = text("div", report.repository, "sub-cell");
       titleCell.append(title, repo);
-      if (report.description) { titleCell.tabIndex = 0; titleCell.title = "Buka detail laporan"; titleCell.addEventListener("click", () => showReport(report)); }
+      if (report.description) {
+        title.tabIndex = 0;
+        title.setAttribute("role", "button");
+        title.setAttribute("aria-label", \`Lihat detail: \${report.title}\`);
+        title.title = "Buka detail laporan";
+        title.addEventListener("click", () => showReport(report));
+        title.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showReport(report); }
+        });
+      }
+      const issueUrl = safeIssueUrl(report.issue_url);
+      if (issueUrl) {
+        const issue = text("a", report.issue_number ? \`Buka Issue #\${report.issue_number}\` : "Buka GitHub Issue", "sub-cell");
+        issue.href = issueUrl;
+        issue.target = "_blank";
+        issue.rel = "noopener noreferrer";
+        titleCell.append(issue);
+      }
       const app = document.createElement("td"); app.append(text("div", report.app_name, "primary-cell"), text("div", report.app_id, "sub-cell"));
       const category = document.createElement("td"); category.append(text("span", typeNames[report.type] || report.type || "—", "badge"));
       const status = document.createElement("td"); status.append(badge(report.status));
@@ -98,14 +147,19 @@ export const dashboardHtml = `<!doctype html>
         const version = text("td", [report.app_version, report.platform].filter(Boolean).join(" · ") || "—");
         row.append(titleCell, app, category, version, status, time);
       }
-      if (report.issue_url) titleCell.addEventListener("dblclick", () => window.open(report.issue_url, "_blank", "noopener"));
       tbody.append(row);
     }
     function showReport(report) {
       $("#detail-title").textContent = report.title;
       $("#detail-meta").textContent = \`\${report.app_name} · \${typeNames[report.type] || report.type} · \${date(report.created_at)}\${report.app_version ? \` · \${report.app_version}\` : ""}\${report.platform ? \` · \${report.platform}\` : ""}\`;
       $("#detail-description").textContent = report.description || "Deskripsi tidak tersimpan.";
-      const link = $("#detail-issue"); link.href = report.issue_url || "#"; link.style.display = report.issue_url ? "" : "none";
+      const metadata = report.metadata && Object.keys(report.metadata).length ? JSON.stringify(report.metadata, null, 2) : "";
+      $("#detail-metadata").textContent = metadata;
+      $("#detail-metadata-wrap").style.display = metadata ? "" : "none";
+      const link = $("#detail-issue");
+      const issueUrl = safeIssueUrl(report.issue_url);
+      link.href = issueUrl || "#";
+      link.style.display = issueUrl ? "" : "none";
       closeModal("detail-modal"); openModal("detail-modal");
     }
     async function loadOverview() {
@@ -147,11 +201,17 @@ export const dashboardHtml = `<!doctype html>
       } catch (error) { showError(error.message); }
     }
     async function loadReports() {
+      const requestId = ++state.reportsRequest;
+      const refresh = $("#refresh-reports");
+      refresh.disabled = true;
+      refresh.textContent = "Memuat…";
       try {
         const params = new URLSearchParams({ page: String(state.page) });
         if ($("#filter-app").value) params.set("app_id", $("#filter-app").value);
         if ($("#filter-type").value) params.set("type", $("#filter-type").value);
+        if ($("#filter-status").value) params.set("status", $("#filter-status").value);
         const data = await api(\`/api/v1/admin/reports?\${params}\`);
+        if (requestId !== state.reportsRequest) return;
         state.total = data.total;
         const body = $("#report-rows"); body.replaceChildren();
         if (!data.reports.length) emptyRow(body, 6, "Belum ada laporan untuk filter ini.");
@@ -159,7 +219,14 @@ export const dashboardHtml = `<!doctype html>
         $("#report-count").textContent = \`\${data.total} laporan · halaman \${data.page}\`;
         $("#prev-page").disabled = state.page <= 1;
         $("#next-page").disabled = state.page * data.per_page >= data.total;
-      } catch (error) { showError(error.message); }
+      } catch (error) {
+        if (requestId === state.reportsRequest) showError(error.message);
+      } finally {
+        if (requestId === state.reportsRequest) {
+          refresh.disabled = false;
+          refresh.textContent = "Muat ulang";
+        }
+      }
     }
     $("#new-app").addEventListener("click", () => {
       state.editingApp = "";
@@ -209,6 +276,7 @@ export const dashboardHtml = `<!doctype html>
     $("#copy-key").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#key-value").textContent); $("#copy-key").textContent = "Tersalin"; } catch { showError("Tidak dapat menyalin otomatis. Pilih kunci lalu salin secara manual."); } });
     $("#filter-app").addEventListener("change", () => { state.page = 1; loadReports(); });
     $("#filter-type").addEventListener("change", () => { state.page = 1; loadReports(); });
+    $("#filter-status").addEventListener("change", () => { state.page = 1; loadReports(); });
     $("#refresh-reports").addEventListener("click", loadReports);
     $("#prev-page").addEventListener("click", () => { state.page = Math.max(1, state.page - 1); loadReports(); });
     $("#next-page").addEventListener("click", () => { state.page += 1; loadReports(); });
