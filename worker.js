@@ -3,7 +3,8 @@ const REPORT_PATH = "/api/v1/report";
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_DESCRIPTION_LENGTH = 16_000;
 const MAX_METADATA_LENGTH = 8_000;
-const IDEMPOTENCY_TTL_SECONDS = 30 * 24 * 60 * 60;
+const IDEMPOTENCY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PENDING_STALE_MS = 10 * 60 * 1000;
 
 const REPORT_TYPES = new Set([
   "bug",
@@ -63,19 +64,15 @@ async function handleAppsAdmin(request, env) {
   }
 
   if (request.method === "GET") {
-    const keys = await env.REPORTS.list({ prefix: "app:" });
-    const apps = [];
-    for (const key of keys.keys) {
-      const app = await env.REPORTS.get(key.name, "json");
-      if (app) {
-        apps.push({
-          app_id: app.app_id,
-          name: app.name,
-          repository: `${OWNER}/${app.repository}`,
-          enabled: app.enabled
-        });
-      }
-    }
+    const result = await env.DB.prepare(
+      "SELECT app_id, name, repository, enabled FROM apps ORDER BY app_id"
+    ).all();
+    const apps = (result.results || []).map((app) => ({
+      app_id: app.app_id,
+      name: app.name,
+      repository: `${OWNER}/${app.repository}`,
+      enabled: app.enabled === 1
+    }));
     return json({ ok: true, apps });
   }
 
@@ -96,21 +93,17 @@ async function handleAppsAdmin(request, env) {
     return json({ ok: false, error: "Invalid repository name" }, 400);
   }
 
-  const storageKey = `app:${appId}`;
-  if (await env.REPORTS.get(storageKey)) {
+  const appKey = randomToken();
+  const now = new Date().toISOString();
+  const insert = await env.DB.prepare(
+    "INSERT INTO apps (app_id, name, repository, enabled, key_hash, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(app_id) DO NOTHING"
+  )
+    .bind(appId, name, repository, await sha256(appKey), now, now)
+    .run();
+
+  if (insert.meta.changes !== 1) {
     return json({ ok: false, error: "app_id is already registered" }, 409);
   }
-
-  const appKey = randomToken();
-  const app = {
-    app_id: appId,
-    name,
-    repository,
-    enabled: true,
-    key_hash: await sha256(appKey),
-    created_at: new Date().toISOString()
-  };
-  await env.REPORTS.put(storageKey, JSON.stringify(app));
 
   return json(
     {
@@ -128,8 +121,8 @@ async function handleReport(request, env) {
   if (!env.GITHUB_TOKEN) {
     return json({ ok: false, error: "GitHub integration is not configured" }, 503);
   }
-  if (!env.REPORTS) {
-    return json({ ok: false, error: "Report storage is not configured" }, 503);
+  if (!env.DB) {
+    return json({ ok: false, error: "Report database is not configured" }, 503);
   }
 
   const body = await readJson(request);
@@ -143,8 +136,12 @@ async function handleReport(request, env) {
     return json({ ok: false, error: "Valid X-App-ID or app_id is required" }, 400);
   }
 
-  const app = await env.REPORTS.get(`app:${appId}`, "json");
-  if (!app || app.enabled !== true) {
+  const app = await env.DB.prepare(
+    "SELECT app_id, name, repository, enabled, key_hash FROM apps WHERE app_id = ?"
+  )
+    .bind(appId)
+    .first();
+  if (!app || app.enabled !== 1) {
     return json({ ok: false, error: "Application is not registered" }, 403);
   }
 
@@ -192,20 +189,14 @@ async function handleReport(request, env) {
     return json({ ok: false, error: "metadata is too large" }, 400);
   }
 
-  const dedupeKey = `idem:${appId}:${await sha256(idempotencyKey)}`;
-  const existing = await env.REPORTS.get(dedupeKey, "json");
-  if (existing?.status === "complete") {
-    return json({ ok: true, duplicate: true, issue: existing.issue }, 200);
+  const keyHash = await sha256(idempotencyKey);
+  const reservation = await reserveReport(env.DB, appId, keyHash);
+  if (reservation.kind === "complete") {
+    return json({ ok: true, duplicate: true, issue: reservation.issue }, 200);
   }
-  if (existing?.status === "pending") {
+  if (reservation.kind === "pending") {
     return json({ ok: false, error: "Report is already being processed" }, 409);
   }
-
-  await env.REPORTS.put(
-    dedupeKey,
-    JSON.stringify({ status: "pending" }),
-    { expirationTtl: 10 * 60 }
-  );
 
   const issueBody = [
     `<!-- relay-id:${await sha256(`${appId}:${idempotencyKey}`)} -->`,
@@ -246,13 +237,13 @@ async function handleReport(request, env) {
       }
     );
   } catch {
-    await env.REPORTS.delete(dedupeKey);
+    await releaseReport(env.DB, appId, keyHash);
     return json({ ok: false, error: "GitHub could not be reached" }, 502);
   }
 
   if (!response.ok) {
     console.error("GitHub issue creation failed", response.status);
-    await env.REPORTS.delete(dedupeKey);
+    await releaseReport(env.DB, appId, keyHash);
     return json(
       { ok: false, error: "GitHub rejected the report", status: response.status },
       502
@@ -267,17 +258,86 @@ async function handleReport(request, env) {
   };
 
   try {
-    await env.REPORTS.put(
-      dedupeKey,
-      JSON.stringify({ status: "complete", issue: result }),
-      { expirationTtl: IDEMPOTENCY_TTL_SECONDS }
-    );
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS).toISOString();
+    await env.DB.prepare(
+      "UPDATE reports SET status = 'complete', issue_number = ?, issue_url = ?, updated_at = ?, expires_at = ? WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'pending'"
+    )
+      .bind(issue.number, issue.html_url, now, expiresAt, appId, keyHash)
+      .run();
   } catch {
     console.error("Issue created but deduplication record could not be saved");
     return json({ ok: true, issue: result, deduplication_saved: false }, 201);
   }
 
   return json({ ok: true, issue: result }, 201);
+}
+
+async function reserveReport(db, appId, keyHash) {
+  const now = new Date();
+  const nowText = now.toISOString();
+  const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS).toISOString();
+  const inserted = await db
+    .prepare(
+      "INSERT INTO reports (app_id, idempotency_key_hash, status, created_at, updated_at, expires_at) VALUES (?, ?, 'pending', ?, ?, ?) ON CONFLICT(app_id, idempotency_key_hash) DO NOTHING"
+    )
+    .bind(appId, keyHash, nowText, nowText, expiresAt)
+    .run();
+
+  if (inserted.meta.changes === 1) return { kind: "reserved" };
+
+  let previous = await db
+    .prepare(
+      "SELECT status, issue_number, issue_url, updated_at, expires_at FROM reports WHERE app_id = ? AND idempotency_key_hash = ?"
+    )
+    .bind(appId, keyHash)
+    .first();
+  if (!previous) {
+    return { kind: "pending" };
+  }
+
+  if (previous.expires_at <= nowText) {
+    const reclaimed = await db
+      .prepare(
+        "UPDATE reports SET status = 'pending', issue_number = NULL, issue_url = NULL, created_at = ?, updated_at = ?, expires_at = ? WHERE app_id = ? AND idempotency_key_hash = ? AND expires_at <= ?"
+      )
+      .bind(nowText, nowText, expiresAt, appId, keyHash, nowText)
+      .run();
+    if (reclaimed.meta.changes === 1) return { kind: "reserved" };
+    previous = await db
+      .prepare(
+        "SELECT status, issue_number, issue_url, updated_at, expires_at FROM reports WHERE app_id = ? AND idempotency_key_hash = ?"
+      )
+      .bind(appId, keyHash)
+      .first();
+  }
+
+  if (previous?.status === "complete") {
+    return {
+      kind: "complete",
+      issue: { number: previous.issue_number, url: previous.issue_url }
+    };
+  }
+
+  const staleBefore = new Date(now.getTime() - PENDING_STALE_MS).toISOString();
+  const reclaimed = await db
+    .prepare(
+      "UPDATE reports SET created_at = ?, updated_at = ?, expires_at = ? WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'pending' AND updated_at < ?"
+    )
+    .bind(nowText, nowText, expiresAt, appId, keyHash, staleBefore)
+    .run();
+  return reclaimed.meta.changes === 1
+    ? { kind: "reserved" }
+    : { kind: "pending" };
+}
+
+async function releaseReport(db, appId, keyHash) {
+  await db
+    .prepare(
+      "DELETE FROM reports WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'pending'"
+    )
+    .bind(appId, keyHash)
+    .run();
 }
 
 async function readJson(request) {

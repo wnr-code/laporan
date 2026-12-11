@@ -6,8 +6,9 @@ registry; report payloads cannot choose a repository.
 
 ## Cloudflare setup
 
-The Worker is named `laporan` and uses a KV namespace bound as `REPORTS`.
-Configure these Worker secrets:
+The Worker is named `laporan` and uses a D1 database named `laporan`, bound as
+`DB`. The database must contain `apps` and `reports` tables. Configure these
+Worker secrets:
 
 - `GITHUB_TOKEN`: Fine-grained token with Issues read/write access to the target
   repositories and Metadata read-only.
@@ -62,8 +63,8 @@ Idempotency-Key: <unique-id-for-this-report>
 Supported `type` values: `bug`, `error`, `crash`, `feature_request`, `security`,
 `performance`, and `other`. Reports are size-limited and create an Issue in the
 registered repository. Reuse the same idempotency key when retrying the same
-report. Deduplication records expire after 30 days; KV is eventually consistent,
-so simultaneous identical submissions are not a strict exactly-once guarantee.
+report. D1 reserves each idempotency key with a unique constraint, preventing
+simultaneous duplicate submissions. Records expire after 30 days.
 
 The API is intended for server-to-server use. Do not embed `app_key` in a
 browser bundle or mobile application; those credentials can be extracted. Route
