@@ -134,6 +134,13 @@ test("admin API accepts a valid signed Access assertion", async () => {
       { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: "dashboard-aud", DB: db }
     );
     const body = await response.json();
+    const dashboardApi = await worker.fetch(
+      new Request("https://laporan.test/dashboard/api/v1/admin/apps", {
+        headers: { "cf-access-jwt-assertion": token }
+      }),
+      { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: "dashboard-aud", DB: db }
+    );
+    const dashboardApiBody = await dashboardApi.json();
     const dashboard = await worker.fetch(
       new Request("https://laporan.test/dashboard", {
         headers: { "cf-access-jwt-assertion": token }
@@ -147,7 +154,7 @@ test("admin API accepts a valid signed Access assertion", async () => {
       { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: "dashboard-aud", DB: db }
     );
     const orphanReports = await worker.fetch(
-      new Request("https://laporan.test/api/v1/admin/reports?page=1", {
+      new Request("https://laporan.test/dashboard/api/v1/admin/reports?page=1", {
         headers: { "cf-access-jwt-assertion": token }
       }),
       { ACCESS_TEAM_DOMAIN: issuer, ACCESS_AUD: "dashboard-aud", DB: db }
@@ -156,6 +163,8 @@ test("admin API accepts a valid signed Access assertion", async () => {
 
     assert.equal(response.status, 200);
     assert.equal(body.apps[0].repository, "wnr-code/quran-cgs");
+    assert.equal(dashboardApi.status, 200);
+    assert.equal(dashboardApiBody.apps[0].app_id, "quran-cgs");
     assert.equal(dashboard.status, 200);
     assert.equal(badFilter.status, 400);
     assert.equal(orphanReports.status, 200);

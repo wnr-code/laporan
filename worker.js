@@ -36,6 +36,12 @@ export default {
         });
       }
 
+      if (url.pathname.startsWith("/dashboard/api/v1/admin/")) {
+        const adminUrl = new URL(request.url);
+        adminUrl.pathname = adminUrl.pathname.slice("/dashboard".length);
+        return await handleAdminApi(request, env, adminUrl);
+      }
+
       if (url.pathname === "/dashboard" && request.method === "GET") {
         const identity = await authorizeAdmin(request, env);
         if (!identity.ok) return identity.response;
