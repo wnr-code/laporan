@@ -60,7 +60,13 @@ export const dashboardHtml = `<!doctype html>
     function showError(message) { const box = $("#error"); box.textContent = message; box.classList.add("show"); }
     function clearError() { $("#error").classList.remove("show"); }
     async function api(path, options = {}) {
-      const response = await fetch(path, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers } });
+      const requestPath = path.startsWith("/api/v1/admin/") ? \`/dashboard\${path}\` : path;
+      let response;
+      try {
+        response = await fetch(requestPath, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers } });
+      } catch {
+        throw new Error("Koneksi API dashboard gagal. Muat ulang halaman dan pastikan sesi Cloudflare Access Anda masih aktif.");
+      }
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || \`Permintaan gagal (\${response.status})\`);
       return body;

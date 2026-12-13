@@ -33,7 +33,7 @@ Tambahkan Worker secrets berikut:
 | Secret | Isi |
 | --- | --- |
 | `GITHUB_TOKEN` | Fine-grained token untuk repository tujuan, dengan Issues read/write dan Metadata read-only. |
-| `ACCESS_AUD` | Audience tag dari Access application yang melindungi dashboard dan API admin. Jika dibuat dua aplikasi Access, pisahkan kedua audience dengan koma. |
+| `ACCESS_AUD` | Audience tag dari Access application yang melindungi `/dashboard*`. Dashboard memakai API admin di bawah path yang sama, sehingga cukup satu audience. Jika endpoint admin lama dilindungi aplikasi Access terpisah, masukkan audience tambahannya dengan koma. |
 
 Tambahkan variable Worker:
 
@@ -100,19 +100,21 @@ mengaktifkan login GitHub:
 4. Di Cloudflare Zero Trust → **Settings → Authentication → Login methods**,
    tambahkan GitHub dengan Client ID dan Client Secret dari OAuth App. Masukkan
    Client Secret langsung ke dashboard Cloudflare, bukan ke chat atau repository.
-5. Buat Cloudflare Access self-hosted application yang melindungi path
-   `/dashboard*` dan satu lagi untuk `/api/v1/admin*` pada hostname
-   `laporan.appwnr.workers.dev`. Pola `*` hanya untuk cakupan aplikasi Access;
+5. Buat satu Cloudflare Access self-hosted application untuk hostname
+   `laporan.appwnr.workers.dev` dengan path `/dashboard*`. Dashboard dan API
+   admin yang dipanggil browser berada di bawah path tersebut, jadi keduanya
+   memakai sesi Access yang sama. Pola `*` hanya untuk cakupan aplikasi Access;
    jangan masukkan tanda bintang ke URL redirect/login. URL dashboard yang
    benar selalu `https://laporan.appwnr.workers.dev/dashboard` (tanpa `*`).
-   Jangan melindungi `/api/v1/report`, karena aplikasi harus tetap dapat
-   mengirim laporan.
-6. Pada kedua aplikasi, buat kebijakan **Allow** yang hanya mengizinkan akun
-   GitHub admin Anda dan pilih GitHub sebagai satu-satunya identity provider.
-   Jangan menambahkan kebijakan Bypass atau Allow untuk semua orang.
-7. Salin **AUD (Application Audience)** masing-masing aplikasi ke
-   `ACCESS_AUD`, dipisahkan koma jika ada dua nilai, lalu simpan sebagai Worker
-   secret. Isi `ACCESS_TEAM_DOMAIN` dengan domain Access organisasi Cloudflare.
+   Jangan lindungi `/api/v1/report`, karena aplikasi pengirim memakai app key.
+6. Buat kebijakan **Allow** yang hanya mengizinkan akun admin dan pilih
+   identity provider yang Anda gunakan (misalnya Google atau GitHub). Jangan
+   menambahkan kebijakan Bypass atau Allow untuk semua orang.
+7. Salin **AUD (Application Audience)** aplikasi `/dashboard*` ke `ACCESS_AUD`
+   dan simpan sebagai Worker secret. Isi `ACCESS_TEAM_DOMAIN` dengan domain
+   Access organisasi Cloudflare. Jika masih melindungi endpoint admin lama
+   `/api/v1/admin*` dengan aplikasi kedua, tambahkan AUD aplikasi itu juga,
+   dipisahkan koma.
 
 Worker memeriksa signature RS256, issuer, audience, masa berlaku, dan waktu
 mulai JWT pada setiap panggilan API admin. Membuka halaman dashboard saja tidak
@@ -191,7 +193,9 @@ pengiriman, serta Issue tujuan. Deskripsi dan metadata laporan disimpan di D1
 agar bisa dipantau; semua itu akan dihapus setelah 30 hari oleh jadwal harian.
 Issue yang dibuat di GitHub tetap mengikuti kebijakan retensi repository.
 
-Endpoint admin yang tersedia:
+Endpoint admin yang tersedia (dashboard memanggil endpoint ini di bawah prefix
+`/dashboard`, sehingga tetap berada di aplikasi Access yang sama; route tanpa
+prefix tetap tersedia untuk kompatibilitas):
 
 - `GET /api/v1/admin/session`
 - `GET /api/v1/admin/overview`
