@@ -1,4 +1,5 @@
 import { dashboardHtml } from "./dashboard.js";
+import { loginHtml } from "./login.js";
 
 const OWNER = "wnr-code";
 const REPORT_PATH = "/api/v1/report";
@@ -29,10 +30,21 @@ export default {
         return json({ ok: true, service: "laporan-relay" });
       }
 
-      if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/dashboard*")) {
+      if (request.method === "GET" && url.pathname === "/dashboard*") {
         return new Response(null, {
           status: 302,
           headers: { ...securityHeaders(), location: `${url.origin}/dashboard` }
+        });
+      }
+
+      if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/login")) {
+        return new Response(loginHtml, {
+          headers: {
+            ...securityHeaders(),
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+          }
         });
       }
 

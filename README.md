@@ -20,6 +20,7 @@ aplikasi pengirim tidak bisa memilih repository sendiri.
 
 ## Alamat layanan
 
+- Halaman masuk berlogo WNR Relay: `https://laporan.appwnr.workers.dev/`
 - Dashboard: `https://laporan.appwnr.workers.dev/dashboard`
 - Pemeriksaan layanan: `GET /health`
 - API kirim laporan: `POST /api/v1/report`
@@ -119,7 +120,9 @@ mengaktifkan login GitHub:
 Worker memeriksa signature RS256, issuer, audience, masa berlaku, dan waktu
 mulai JWT pada setiap panggilan API admin. Membuka halaman dashboard saja tidak
 memberi akses ke data; API akan menolak akses sampai variabel Access dan
-kebijakan aplikasi di atas terpasang.
+kebijakan aplikasi di atas terpasang. Halaman masuk berlogo di `/` adalah layar
+pembuka WNR Relay; pemilihan akun Google/GitHub berikutnya tetap ditampilkan
+oleh Cloudflare Access.
 
 ## Mendaftarkan aplikasi
 
