@@ -12,8 +12,20 @@ test("dashboard has valid mobile HTML and refuses access before Access setup", a
   assert.ok(script);
   assert.doesNotThrow(() => new Function(script));
   assert.match(dashboardHtml, /Daftarkan aplikasi/);
-  assert.match(dashboardHtml, /@media\(max-width:680px\)/);
+  assert.match(dashboardHtml, /data-page="guide"/);
+  assert.match(dashboardHtml, /integration-example/);
+  assert.match(dashboardHtml, /repeat\(4,minmax\(0,1fr\)\)/);
   assert.equal(response.status, 503);
+});
+
+test("public login gateway is branded and leads to the protected dashboard", async () => {
+  const response = await worker.fetch(new Request("https://laporan.test/"), {});
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.match(html, /WNR Relay/);
+  assert.match(html, /href=\"\/dashboard\"/);
+  assert.match(html, /Cloudflare Access/);
 });
 
 test("legacy dashboard wildcard URL is redirected to the canonical login URL", async () => {
