@@ -14,18 +14,29 @@ test("dashboard has valid mobile HTML and refuses access before Access setup", a
   assert.match(dashboardHtml, /Daftarkan aplikasi/);
   assert.match(dashboardHtml, /data-page="guide"/);
   assert.match(dashboardHtml, /integration-example/);
+  assert.match(dashboardHtml, /window\.location\.origin/);
   assert.match(dashboardHtml, /repeat\(4,minmax\(0,1fr\)\)/);
   assert.equal(response.status, 503);
 });
 
-test("public login gateway is branded and leads to the protected dashboard", async () => {
-  const response = await worker.fetch(new Request("https://laporan.test/"), {});
-  const html = await response.text();
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /text\/html/);
-  assert.match(html, /WNR Relay/);
-  assert.match(html, /href=\"\/dashboard\"/);
-  assert.match(html, /Cloudflare Access/);
+test("public login gateway works on both Relay hostnames", async () => {
+  for (const hostname of ["bug.zevo.biz.id", "laporan.appwnr.workers.dev"]) {
+    const response = await worker.fetch(new Request(`https://${hostname}/`), {});
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /text\/html/);
+    assert.match(html, /WNR Relay/);
+    assert.match(html, /href=\"\/dashboard\"/);
+    assert.match(html, /Cloudflare Access/);
+  }
+});
+
+test("health endpoint responds on the custom domain and workers.dev hostname", async () => {
+  for (const hostname of ["bug.zevo.biz.id", "laporan.appwnr.workers.dev"]) {
+    const response = await worker.fetch(new Request(`https://${hostname}/health`), {});
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, service: "laporan-relay" });
+  }
 });
 
 test("legacy dashboard wildcard URL is redirected to the canonical login URL", async () => {

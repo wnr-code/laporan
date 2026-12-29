@@ -76,7 +76,9 @@ export const dashboardHtml = `<!doctype html>
           <article class="card guide-step"><div class="step-head"><span class="step-number">01</span><h3>Daftarkan aplikasi</h3></div><p>Buka menu <strong>Aplikasi</strong> lalu tekan <strong>Daftarkan aplikasi</strong>.</p><ol><li>Tentukan ID unik huruf kecil, misalnya <span class="inline-code">toko-online</span>.</li><li>Isi nama tampilan dan nama repository GitHub dalam organisasi <span class="inline-code">wnr-code</span>.</li><li>Pastikan repository sudah ada dan GitHub Issues aktif.</li></ol></article>
           <article class="card guide-step"><div class="step-head"><span class="step-number">02</span><h3>Simpan app_key dengan aman</h3></div><p>Relay menampilkan kunci satu kali setelah aplikasi dibuat.</p><ol><li>Salin lalu simpan sebagai secret server, contohnya <span class="inline-code">LAPORAN_APP_KEY</span>.</li><li>Simpan juga ID aplikasi sebagai <span class="inline-code">LAPORAN_APP_ID</span>.</li><li>Jangan pernah menaruh kunci di browser, repositori, atau aplikasi mobile.</li></ol></article>
           <article class="card guide-step"><div class="step-head"><span class="step-number">03</span><h3>Kirim dari backend</h3></div><p>Panggil relay dari server atau Worker backend—bukan dari kode frontend.</p>
-            <div class="code-card"><div class="code-toolbar"><span>Cloudflare Worker · contoh integrasi</span><button class="btn" id="copy-integration-example" type="button">Salin kode</button></div><pre><code id="integration-example">const response = await fetch("https://laporan.appwnr.workers.dev/api/v1/report", {
+            <div class="code-card"><div class="code-toolbar"><span>Cloudflare Worker · URL relay: <strong id="integration-domain">memuat…</strong></span><button class="btn" id="copy-integration-example" type="button">Salin kode</button></div><pre><code id="integration-example">const RELAY_URL = window.location.origin;
+
+const response = await fetch(RELAY_URL + "/api/v1/report", {
   method: "POST",
   headers: {
     "content-type": "application/json",
@@ -112,6 +114,7 @@ if (!response.ok) throw new Error(result.error);</code></pre></div>
     const state = { apps: [], page: 1, total: 0, editingApp: "", reportsRequest: 0, modalReturnFocus: null };
     const pageNames = { overview: "Ringkasan", apps: "Aplikasi", reports: "Laporan", guide: "Panduan" };
     const typeNames = { bug: "Bug", error: "Error", crash: "Crash", feature_request: "Permintaan fitur", security: "Keamanan", performance: "Performa", other: "Lainnya" };
+    const relayUrl = window.location.origin;
     const statIcons = {
       activity: ["M3 12h4l3-7 4 14 3-7h4"],
       reports: ["M6 3h9l4 4v14H6z", "M15 3v5h5", "M9 13h7", "M9 17h7"],
@@ -375,6 +378,8 @@ if (!response.ok) throw new Error(result.error);</code></pre></div>
     $("#prev-page").addEventListener("click", () => { state.page = Math.max(1, state.page - 1); loadReports(); });
     $("#next-page").addEventListener("click", () => { state.page += 1; loadReports(); });
     async function start() {
+      $("#integration-domain").textContent = relayUrl;
+      $("#integration-example").textContent = $("#integration-example").textContent.replace("window.location.origin", JSON.stringify(relayUrl));
       try { const session = await api("/api/v1/admin/session"); $("#identity").textContent = session.identity.email; await Promise.all([loadOverview(), loadApps()]); }
       catch (error) { showError(error.message === "Akses ditolak" ? "Silakan masuk melalui Cloudflare Access untuk membuka dashboard." : error.message); }
     }
