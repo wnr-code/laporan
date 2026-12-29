@@ -20,8 +20,11 @@ aplikasi pengirim tidak bisa memilih repository sendiri.
 
 ## Alamat layanan
 
-- Halaman masuk berlogo WNR Relay: `https://laporan.appwnr.workers.dev/`
-- Dashboard: `https://laporan.appwnr.workers.dev/dashboard`
+- Halaman masuk berlogo WNR Relay: `https://bug.zevo.biz.id/` (domain publik utama)
+- Domain Workers.dev alternatif: `https://laporan.appwnr.workers.dev/`
+- Keduanya terhubung ke Worker dan D1 yang sama; setelah domain dikonfigurasi
+  di Worker dan Cloudflare Access, keduanya bisa digunakan bergantian.
+- Dashboard: `https://bug.zevo.biz.id/dashboard`
 - Pemeriksaan layanan: `GET /health`
 - API kirim laporan: `POST /api/v1/report`
 - API admin: `/api/v1/admin/*` (wajib melalui Cloudflare Access)
@@ -34,7 +37,7 @@ Tambahkan Worker secrets berikut:
 | Secret | Isi |
 | --- | --- |
 | `GITHUB_TOKEN` | Fine-grained token untuk repository tujuan, dengan Issues read/write dan Metadata read-only. |
-| `ACCESS_AUD` | Audience tag dari Access application yang melindungi `/dashboard*`. Dashboard memakai API admin di bawah path yang sama, sehingga cukup satu audience. Jika endpoint admin lama dilindungi aplikasi Access terpisah, masukkan audience tambahannya dengan koma. |
+| `ACCESS_AUD` | Audience tag dari aplikasi Access yang melindungi dashboard. Jika kedua hostname memakai aplikasi Access terpisah, masukkan kedua AUD dipisahkan koma. |
 
 Tambahkan variable Worker:
 
@@ -96,26 +99,33 @@ dan One-time PIN sebagai penyedia login; GitHub belum ditambahkan. Untuk
 mengaktifkan login GitHub:
 
 1. Buat **GitHub OAuth App** di GitHub Developer settings.
-2. Set homepage URL ke `https://laporan.appwnr.workers.dev/dashboard`.
+2. Set homepage URL ke `https://bug.zevo.biz.id/dashboard`.
 3. Set callback URL ke `https://topingku.cloudflareaccess.com/cdn-cgi/access/callback`.
 4. Di Cloudflare Zero Trust → **Settings → Authentication → Login methods**,
    tambahkan GitHub dengan Client ID dan Client Secret dari OAuth App. Masukkan
    Client Secret langsung ke dashboard Cloudflare, bukan ke chat atau repository.
-5. Buat satu Cloudflare Access self-hosted application untuk hostname
-   `laporan.appwnr.workers.dev` dengan path `/dashboard*`. Dashboard dan API
-   admin yang dipanggil browser berada di bawah path tersebut, jadi keduanya
-   memakai sesi Access yang sama. Pola `*` hanya untuk cakupan aplikasi Access;
+5. Di Workers & Pages → Worker `laporan` → Settings → Domains & Routes,
+   pastikan `bug.zevo.biz.id` terpasang sebagai Custom Domain. File
+   `wrangler.toml` juga mendeklarasikan domain tersebut; deploy workflow menjaga
+   konfigurasi repo tetap sinkron. `workers.dev` tetap aktif sebagai domain
+   alternatif.
+6. Di Cloudflare Access, lindungi `/dashboard*` untuk kedua hostname:
+   `bug.zevo.biz.id` dan `laporan.appwnr.workers.dev`. Tambahkan hostname baru
+   ke aplikasi Access yang sudah ada atau buat aplikasi kedua. Dashboard dan API
+   admin browser berada di bawah prefix `/dashboard`, jadi keduanya memakai
+   sesi Access untuk hostname yang sedang dibuka. Pola `*` hanya untuk cakupan aplikasi Access;
    jangan masukkan tanda bintang ke URL redirect/login. URL dashboard yang
-   benar selalu `https://laporan.appwnr.workers.dev/dashboard` (tanpa `*`).
-   Jangan lindungi `/api/v1/report`, karena aplikasi pengirim memakai app key.
-6. Buat kebijakan **Allow** yang hanya mengizinkan akun admin dan pilih
+   benar selalu `https://bug.zevo.biz.id/dashboard` atau
+   `https://laporan.appwnr.workers.dev/dashboard` (tanpa `*`). Jangan lindungi
+   `/api/v1/report`, karena aplikasi pengirim memakai app key.
+7. Buat kebijakan **Allow** yang hanya mengizinkan akun admin dan pilih
    identity provider yang Anda gunakan (misalnya Google atau GitHub). Jangan
    menambahkan kebijakan Bypass atau Allow untuk semua orang.
-7. Salin **AUD (Application Audience)** aplikasi `/dashboard*` ke `ACCESS_AUD`
-   dan simpan sebagai Worker secret. Isi `ACCESS_TEAM_DOMAIN` dengan domain
-   Access organisasi Cloudflare. Jika masih melindungi endpoint admin lama
-   `/api/v1/admin*` dengan aplikasi kedua, tambahkan AUD aplikasi itu juga,
-   dipisahkan koma.
+8. Salin **AUD (Application Audience)** aplikasi Access untuk setiap hostname
+   ke `ACCESS_AUD`, dipisahkan koma jika memakai dua aplikasi Access dengan AUD
+   berbeda. Simpan sebagai Worker secret. Isi `ACCESS_TEAM_DOMAIN` dengan
+   domain Access organisasi Cloudflare. Jika kedua hostname memakai satu aplikasi
+   Access, satu AUD saja cukup.
 
 Worker memeriksa signature RS256, issuer, audience, masa berlaku, dan waktu
 mulai JWT pada setiap panggilan API admin. Membuka halaman dashboard saja tidak
@@ -144,7 +154,8 @@ langsung menghentikan pengiriman laporan dari app tersebut.
 Kirim permintaan dari backend aplikasi ke:
 
 ```http
-POST https://laporan.appwnr.workers.dev/api/v1/report
+POST https://bug.zevo.biz.id/api/v1/report
+# Alternatif: https://laporan.appwnr.workers.dev/api/v1/report
 Content-Type: application/json
 X-App-ID: toko-online
 X-App-Key: <app_key>
@@ -170,7 +181,8 @@ token, data pribadi, atau isi database pengguna di laporan.
 ### Contoh backend Cloudflare Worker
 
 ```js
-const response = await fetch("https://laporan.appwnr.workers.dev/api/v1/report", {
+const relayBaseUrl = env.LAPORAN_RELAY_URL || "https://bug.zevo.biz.id";
+const response = await fetch(`${relayBaseUrl}/api/v1/report`, {
   method: "POST",
   headers: {
     "content-type": "application/json",
