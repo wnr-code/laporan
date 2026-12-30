@@ -579,7 +579,7 @@ async function handleReport(request, env) {
   }
 
   const keyHash = await sha256(idempotencyKey);
-  const cinvoCategory = appId === "cinvo" && /^(?:android_[a-z_]+|netshort_catalog_failure)$/.test(metadata.category || "") ? metadata.category : null;
+  const cinvoCategory = appId === "cinvo" && /^(?:android_[a-z_]+|netshort_catalog_failure|provider_[a-z0-9_]+_(?:catalog|detail|playback)_failure)$/.test(metadata.category || "") ? metadata.category : null;
   let reservation = await reserveReport(env.DB, appId, keyHash);
   if (reservation.kind === "complete" && cinvoCategory) {
     const state = await githubIssueState(app.repository, reservation.issue?.number, env.GITHUB_TOKEN);
@@ -592,6 +592,7 @@ async function handleReport(request, env) {
     }
   }
   if (reservation.kind === "complete") {
+    if (cinvoCategory && !(await appendCinvoOccurrence(app.repository, reservation.issue?.number, cinvoCategory, report, metadata, env.GITHUB_TOKEN))) return json({ ok: false, error: "Could not append diagnostic occurrence" }, 503);
     return json({ ok: true, duplicate: true, issue: reservation.issue }, 200);
   }
   if (reservation.kind === "pending") {
@@ -621,6 +622,10 @@ async function handleReport(request, env) {
       return json({ ok: false, error: "Could not check open issues" }, 503);
     }
     if (found.kind === "match") {
+      if (!(await appendCinvoOccurrence(app.repository, found.issue.number, cinvoCategory, report, metadata, env.GITHUB_TOKEN))) {
+        await releaseReport(env.DB, appId, keyHash);
+        return json({ ok: false, error: "Could not append diagnostic occurrence" }, 503);
+      }
       const now = new Date().toISOString();
       const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS).toISOString();
       await env.DB.prepare("UPDATE reports SET status = 'complete', issue_number = ?, issue_url = ?, updated_at = ?, expires_at = ? WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'pending'")
@@ -730,6 +735,34 @@ export async function findOpenCinvoIssue(repository, title, category, token, fet
     }
     return {kind:"unavailable"};
   } catch { return {kind:"unavailable"}; }
+}
+
+
+export async function appendCinvoOccurrence(repository, issueNumber, category, report, metadata, token, fetcher = fetch) {
+  if (!Number.isSafeInteger(issueNumber) || issueNumber < 1 || !/^([a-z0-9_]+)$/.test(category)) return false;
+  const diagnostic = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata.diagnostic : null;
+  if (!diagnostic || typeof diagnostic !== "object" || Array.isArray(diagnostic)) return true;
+  const body = [
+    "## Kejadian otomatis berikutnya",
+    "",
+    `- Waktu: ${new Date().toISOString()}`,
+    `- Versi: ${safeField(report.app_version)}`,
+    `- Platform: ${safeField(report.platform)}`,
+    `- Kategori: \`${category}\``,
+    "",
+    "### Diagnostik",
+    "",
+    codeBlock(JSON.stringify(diagnostic, null, 2))
+  ].join("\n");
+  try {
+    const response = await fetcher(`https://api.github.com/repos/${OWNER}/${encodeURIComponent(repository)}/issues/${issueNumber}/comments`, {
+      method: "POST",
+      headers: {authorization:`Bearer ${token}`,accept:"application/vnd.github+json","x-github-api-version":"2022-11-28","user-agent":"wnr-laporan-relay","content-type":"application/json"},
+      body: JSON.stringify({body}),
+      signal: AbortSignal.timeout(6000)
+    });
+    return response.ok;
+  } catch { return false; }
 }
 
 async function reserveReport(db, appId, keyHash) {
