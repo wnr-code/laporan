@@ -614,8 +614,6 @@ async function handleReport(request, env) {
     )
     .run();
 
-  // CINVO uses one stable key per category. Verify GitHub for previously created
-  // open issues too, including those created under earlier hourly keys or after TTL.
   if (cinvoCategory) {
     const found = await findOpenCinvoIssue(app.repository, `[${type.toUpperCase()}] ${title}`, cinvoCategory, env.GITHUB_TOKEN);
     if (found.kind === "unavailable") {
@@ -706,8 +704,6 @@ async function handleReport(request, env) {
   return json({ ok: true, issue: result }, 201);
 }
 
-// Fail closed when GitHub is unavailable or the scan could not be completed:
-// it is better to retry a report than create an unverified duplicate.
 export async function githubIssueState(repository, number, token, fetcher = fetch) {
   if (!Number.isSafeInteger(number) || number < 1) return "unavailable";
   try {
