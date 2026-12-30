@@ -306,7 +306,7 @@ test("CINVO issue dedup finds an existing category and fails closed", async () =
 
 test("CINVO reports reuse an open issue and create a new one only after closure", async () => {
   const appKey='test-cinvo-secret', appHash=await sha256ForTest(appKey);
-  let row=null; let existing={number:1,state:'open',title:'[ERROR] Android: video ShortMax gagal diputar',body:'{"category": "android_shortmax_video_failure"}'}; let creates=0;
+  let row=null; let existing={number:1,state:'open',title:'[ERROR] Android: video ShortMax gagal diputar',body:'{"category": "android_shortmax_video_failure"}'}; let creates=0; let comments=0;
   const db={prepare(q){let args=[];return {bind(...a){args=a;return this},async first(){
     if(q.includes('SELECT app_id, name'))return {app_id:'cinvo',name:'CINVO',repository:'cinvo',enabled:1,key_hash:appHash};
     if(q.includes('SELECT status, issue_number'))return row;return null;
@@ -319,15 +319,25 @@ test("CINVO reports reuse an open issue and create a new one only after closure"
   }}}};
   const original=globalThis.fetch;
   globalThis.fetch=async (url,opts={})=>{
+    if(opts.method==='POST' && String(url).includes('/comments')){comments++;return new Response(JSON.stringify({id:comments}),{status:201})}
     if(opts.method==='POST'){creates++;existing={number:3,state:'open',title:'[ERROR] Android: video ShortMax gagal diputar',body:'{"category": "android_shortmax_video_failure"}'};return new Response(JSON.stringify({number:3,html_url:'https://github.com/wnr-code/cinvo/issues/3'}),{status:201})}
     if(String(url).includes('?state=open'))return new Response(JSON.stringify(existing.state==='open'?[existing]:[]));
     return new Response(JSON.stringify({state:existing.state}));
   };
-  const req=()=>new Request('https://laporan.test/api/v1/report',{method:'POST',headers:{'content-type':'application/json','x-app-id':'cinvo','x-app-key':appKey,'idempotency-key':'cinvo-android_shortmax_video_failure'},body:JSON.stringify({type:'error',title:'Android: video ShortMax gagal diputar',description:'Pemutar gagal.',metadata:{category:'android_shortmax_video_failure'}})});
+  const req=()=>new Request('https://laporan.test/api/v1/report',{method:'POST',headers:{'content-type':'application/json','x-app-id':'cinvo','x-app-key':appKey,'idempotency-key':'cinvo-android_shortmax_video_failure'},body:JSON.stringify({type:'error',title:'Android: video ShortMax gagal diputar',description:'Pemutar gagal.',metadata:{category:'android_shortmax_video_failure',diagnostic:{provider:'shortmax',error_code:'HTTP_403'}}})});
   try {
-    let r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal((await r.json()).duplicate,true);assert.equal(creates,0);
-    r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal(creates,0);
+    let r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal((await r.json()).duplicate,true);assert.equal(creates,0);assert.equal(comments,1);
+    r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal(creates,0);assert.equal(comments,2);
     existing.state='closed';r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,201);assert.equal(creates,1);
     r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal(creates,1);
   } finally {globalThis.fetch=original}
+});
+
+test("CINVO recurring diagnostic comments retain provider error details", async () => {
+  const {appendCinvoOccurrence}=await import('./worker.js');
+  let payload;
+  const ok=await appendCinvoOccurrence('cinvo',9,'provider_shortmax_playback_failure',{app_version:'0.2.0',platform:'android'},{diagnostic:{provider:'shortmax',phase:'playback',error_code:'HTTP_403'}},'token',async(url,opts)=>{payload=JSON.parse(opts.body);return new Response('{}',{status:201})});
+  assert.equal(ok,true);
+  assert.match(payload.body,/HTTP_403/);
+  assert.match(payload.body,/shortmax/);
 });
