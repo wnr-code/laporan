@@ -291,3 +291,43 @@ async function signToken(privateKey, claims) {
 function base64url(value) {
   return Buffer.from(value).toString("base64url");
 }
+
+test("CINVO issue dedup finds an existing category and fails closed", async () => {
+  const { findOpenCinvoIssue, githubIssueState } = await import('./worker.js');
+  const issue = {number:1,title:'[ERROR] Android: video ShortMax gagal diputar',body:'```\n{\n  "category": "android_shortmax_video_failure"\n}\n```'};
+  const found = await findOpenCinvoIssue('cinvo',issue.title,'android_shortmax_video_failure','test',async()=>new Response(JSON.stringify([issue])));
+  assert.equal(found.kind,'match'); assert.equal(found.issue.number,1);
+  assert.equal((await findOpenCinvoIssue('cinvo',issue.title,'android_other','test',async()=>new Response(JSON.stringify([issue])))).kind,'none');
+  assert.equal((await findOpenCinvoIssue('cinvo',issue.title,'android_shortmax_video_failure','test',async()=>new Response('',{status:503}))).kind,'unavailable');
+  assert.equal(await githubIssueState('cinvo',1,'test',async()=>new Response('{"state":"open"}')),'open');
+  assert.equal(await githubIssueState('cinvo',1,'test',async()=>new Response('{"state":"closed"}')),'closed');
+  assert.equal(await githubIssueState('cinvo',1,'test',async()=>new Response('',{status:403})),'unavailable');
+});
+
+test("CINVO reports reuse an open issue and create a new one only after closure", async () => {
+  const appKey='test-cinvo-secret', appHash=await sha256ForTest(appKey);
+  let row=null; let existing={number:1,state:'open',title:'[ERROR] Android: video ShortMax gagal diputar',body:'{"category": "android_shortmax_video_failure"}'}; let creates=0;
+  const db={prepare(q){let args=[];return {bind(...a){args=a;return this},async first(){
+    if(q.includes('SELECT app_id, name'))return {app_id:'cinvo',name:'CINVO',repository:'cinvo',enabled:1,key_hash:appHash};
+    if(q.includes('SELECT status, issue_number'))return row;return null;
+  },async run(){
+    if(q.startsWith('INSERT INTO reports')){if(row)return {meta:{changes:0}};row={status:'pending',updated_at:new Date().toISOString(),expires_at:'2099-01-01T00:00:00Z'};return {meta:{changes:1}}}
+    if(q.includes("DELETE FROM reports") && q.includes("status = 'complete'")){if(row?.status==='complete' && row.issue_number===args[2]){row=null;return {meta:{changes:1}}}return {meta:{changes:0}}}
+    if(q.includes("DELETE FROM reports") && q.includes("status = 'pending'")){row=null;return {meta:{changes:1}}}
+    if(q.includes("UPDATE reports SET status = 'complete'")){Object.assign(row,{status:'complete',issue_number:args[0],issue_url:args[1]});return {meta:{changes:1}}}
+    return {meta:{changes:1}}
+  }}}};
+  const original=globalThis.fetch;
+  globalThis.fetch=async (url,opts={})=>{
+    if(opts.method==='POST'){creates++;existing={number:3,state:'open',title:'[ERROR] Android: video ShortMax gagal diputar',body:'{"category": "android_shortmax_video_failure"}'};return new Response(JSON.stringify({number:3,html_url:'https://github.com/wnr-code/cinvo/issues/3'}),{status:201})}
+    if(String(url).includes('?state=open'))return new Response(JSON.stringify(existing.state==='open'?[existing]:[]));
+    return new Response(JSON.stringify({state:existing.state}));
+  };
+  const req=()=>new Request('https://laporan.test/api/v1/report',{method:'POST',headers:{'content-type':'application/json','x-app-id':'cinvo','x-app-key':appKey,'idempotency-key':'cinvo-android_shortmax_video_failure'},body:JSON.stringify({type:'error',title:'Android: video ShortMax gagal diputar',description:'Pemutar gagal.',metadata:{category:'android_shortmax_video_failure'}})});
+  try {
+    let r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal((await r.json()).duplicate,true);assert.equal(creates,0);
+    r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal(creates,0);
+    existing.state='closed';r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,201);assert.equal(creates,1);
+    r=await worker.fetch(req(),{GITHUB_TOKEN:'configured',DB:db});assert.equal(r.status,200);assert.equal(creates,1);
+  } finally {globalThis.fetch=original}
+});

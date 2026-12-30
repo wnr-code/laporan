@@ -579,7 +579,18 @@ async function handleReport(request, env) {
   }
 
   const keyHash = await sha256(idempotencyKey);
-  const reservation = await reserveReport(env.DB, appId, keyHash);
+  const cinvoCategory = appId === "cinvo" && /^(?:android_[a-z_]+|netshort_catalog_failure)$/.test(metadata.category || "") ? metadata.category : null;
+  let reservation = await reserveReport(env.DB, appId, keyHash);
+  if (reservation.kind === "complete" && cinvoCategory) {
+    const state = await githubIssueState(app.repository, reservation.issue?.number, env.GITHUB_TOKEN);
+    if (state === "unavailable") return json({ ok: false, error: "Could not verify existing issue" }, 503);
+    if (state === "closed") {
+      const deleted = await env.DB.prepare("DELETE FROM reports WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'complete' AND issue_number = ?")
+        .bind(appId, keyHash, reservation.issue.number).run();
+      if (deleted.meta.changes !== 1) return json({ ok: false, error: "Report is already being processed" }, 409);
+      reservation = await reserveReport(env.DB, appId, keyHash);
+    }
+  }
   if (reservation.kind === "complete") {
     return json({ ok: true, duplicate: true, issue: reservation.issue }, 200);
   }
@@ -602,6 +613,23 @@ async function handleReport(request, env) {
       keyHash
     )
     .run();
+
+  // CINVO uses one stable key per category. Verify GitHub for previously created
+  // open issues too, including those created under earlier hourly keys or after TTL.
+  if (cinvoCategory) {
+    const found = await findOpenCinvoIssue(app.repository, `[${type.toUpperCase()}] ${title}`, cinvoCategory, env.GITHUB_TOKEN);
+    if (found.kind === "unavailable") {
+      await releaseReport(env.DB, appId, keyHash);
+      return json({ ok: false, error: "Could not check open issues" }, 503);
+    }
+    if (found.kind === "match") {
+      const now = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS).toISOString();
+      await env.DB.prepare("UPDATE reports SET status = 'complete', issue_number = ?, issue_url = ?, updated_at = ?, expires_at = ? WHERE app_id = ? AND idempotency_key_hash = ? AND status = 'pending'")
+        .bind(found.issue.number, found.issue.url, now, expiresAt, appId, keyHash).run();
+      return json({ ok: true, duplicate: true, issue: found.issue }, 200);
+    }
+  }
 
   const issueBody = [
     `<!-- relay-id:${await sha256(`${appId}:${idempotencyKey}`)} -->`,
@@ -676,6 +704,36 @@ async function handleReport(request, env) {
   }
 
   return json({ ok: true, issue: result }, 201);
+}
+
+// Fail closed when GitHub is unavailable or the scan could not be completed:
+// it is better to retry a report than create an unverified duplicate.
+export async function githubIssueState(repository, number, token, fetcher = fetch) {
+  if (!Number.isSafeInteger(number) || number < 1) return "unavailable";
+  try {
+    const response = await fetcher(`https://api.github.com/repos/${OWNER}/${encodeURIComponent(repository)}/issues/${number}`, {
+      headers:{authorization:`Bearer ${token}`,accept:"application/vnd.github+json","user-agent":"wnr-laporan-relay"}, signal:AbortSignal.timeout(6000)
+    });
+    if (!response.ok) return "unavailable";
+    const result = await response.json();
+    return result.state === "open" || result.state === "closed" ? result.state : "unavailable";
+  } catch { return "unavailable"; }
+}
+export async function findOpenCinvoIssue(repository, title, category, token, fetcher = fetch) {
+  try {
+    for (let page=1; page<=10; page++) {
+      const url = `https://api.github.com/repos/${OWNER}/${encodeURIComponent(repository)}/issues?state=open&per_page=100&page=${page}`;
+      const response = await fetcher(url, {headers:{authorization:`Bearer ${token}`,accept:"application/vnd.github+json","user-agent":"wnr-laporan-relay"}, signal:AbortSignal.timeout(6000)});
+      if (!response.ok) return {kind:"unavailable"};
+      const issues = await response.json();
+      if (!Array.isArray(issues)) return {kind:"unavailable"};
+      const marker = `"category": "${category}"`;
+      const found = issues.find(item => !item.pull_request && item.title === title && typeof item.body === "string" && item.body.includes(marker) && Number.isSafeInteger(item.number) && item.number > 0);
+      if (found) return {kind:"match",issue:{number:found.number,url:`https://github.com/${OWNER}/${repository}/issues/${found.number}`}};
+      if (issues.length < 100) return {kind:"none"};
+    }
+    return {kind:"unavailable"};
+  } catch { return {kind:"unavailable"}; }
 }
 
 async function reserveReport(db, appId, keyHash) {
