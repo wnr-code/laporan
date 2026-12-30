@@ -753,7 +753,7 @@ export async function appendCinvoOccurrence(repository, issueNumber, category, r
     "### Diagnostik",
     "",
     codeBlock(JSON.stringify(diagnostic, null, 2))
-  ].join("\\n");
+  ].join("\n");
   try {
     const response = await fetcher(`https://api.github.com/repos/${OWNER}/${encodeURIComponent(repository)}/issues/${issueNumber}/comments`, {
       method: "POST",
