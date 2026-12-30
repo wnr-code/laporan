@@ -579,7 +579,7 @@ async function handleReport(request, env) {
   }
 
   const keyHash = await sha256(idempotencyKey);
-  const cinvoCategory = appId === "cinvo" && /^(?:android_[a-z_]+|netshort_catalog_failure)$/.test(metadata.category || "") ? metadata.category : null;
+  const cinvoCategory = appId === "cinvo" && /^(?:android_[a-z_]+|netshort_catalog_failure|provider_[a-z0-9_]+_(?:catalog|detail|playback)_failure)$/.test(metadata.category || "") ? metadata.category : null;
   let reservation = await reserveReport(env.DB, appId, keyHash);
   if (reservation.kind === "complete" && cinvoCategory) {
     const state = await githubIssueState(app.repository, reservation.issue?.number, env.GITHUB_TOKEN);
